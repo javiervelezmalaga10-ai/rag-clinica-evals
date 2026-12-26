@@ -6,15 +6,16 @@ Answer metrics (calls Claude): facts present, valid citations, correct refusals,
     python -m evals.run --retrieval-only
     python -m evals.run --k 4 --model claude-haiku-5-5
 """
+
 import argparse
 import json
 import statistics
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 from app.generator import FALLBACK, Generator
 from app.index import Index
-from app.retriever import Retriever
+from app.retriever import DEFAULT_RERANKER, Retriever
 from app.text import normalize
 
 HERE = Path(__file__).resolve().parent
@@ -26,9 +27,9 @@ def load_dataset(path: Path = HERE / "dataset.jsonl") -> list[dict]:
     return [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
 
 
-def retrieval_metrics(retriever: Retriever, items: list[dict], k: int) -> dict:
+def retrieval_metrics(retriever: Retriever, items: list[dict], k: int, modes: tuple[str, ...] = MODES) -> dict:
     table = {}
-    for mode in MODES:
+    for mode in modes:
         hits1, hitsk, rr = [], [], []
         for item in items:
             if item["type"] != "answerable":
@@ -69,26 +70,53 @@ def grade(item: dict, answer) -> dict:
     return {"passed": all(checks.values()), "checks": checks}
 
 
-def run(k: int, model: str, retrieval_only: bool) -> dict:
+def run(
+    k: int, model: str, retrieval_only: bool, backend: str = "api", reranker: str | None = DEFAULT_RERANKER
+) -> dict:
     items = load_dataset()
-    retriever = Retriever(Index.load_or_build())
+    index = Index.load_or_build()
+    retriever = Retriever(index)
     report: dict = {
-        "date": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "date": datetime.now(UTC).isoformat(timespec="seconds"),
         "k": k,
         "dataset_size": len(items),
         "retrieval": retrieval_metrics(retriever, items, k),
     }
+    if reranker:
+        reranked = Retriever(index, reranker=reranker)
+        report["retrieval"]["dense+rerank"] = retrieval_metrics(reranked, items, k, modes=("dense",))["dense"]
     if retrieval_only:
         return report
+    if reranker:
+        retriever = reranked
+    report["reranker"] = reranker
 
-    generator = Generator(model=model)
+    if backend == "claude-code":
+        from evals.claude_code_client import ClaudeCodeClient
+
+        client = ClaudeCodeClient()
+        generator = Generator(client=client, model=model)
+    else:
+        client = None
+        generator = Generator(model=model)
     rows = []
     for item in items:
         hits = retriever.search(item["question"], k=k)
         answer = generator.answer(item["question"], hits)
-        rows.append({"id": item["id"], "type": item["type"], "question": item["question"], "answer": answer.text,
-                     "citations": answer.citations, "retrieved": answer.retrieved, "latency_s": answer.latency_s,
-                     "input_tokens": answer.input_tokens, "output_tokens": answer.output_tokens, **grade(item, answer)})
+        rows.append(
+            {
+                "id": item["id"],
+                "type": item["type"],
+                "question": item["question"],
+                "answer": answer.text,
+                "citations": answer.citations,
+                "retrieved": answer.retrieved,
+                "latency_s": answer.latency_s,
+                "input_tokens": answer.input_tokens,
+                "output_tokens": answer.output_tokens,
+                **grade(item, answer),
+            }
+        )
         print(f"{item['id']}: {'PASS' if rows[-1]['passed'] else 'FAIL'}  {rows[-1]['checks']}")
 
     by_type = {}
@@ -96,7 +124,8 @@ def run(k: int, model: str, retrieval_only: bool) -> dict:
         subset = [r for r in rows if r["type"] == t]
         by_type[t] = {"passed": sum(r["passed"] for r in subset), "total": len(subset)}
     report["generation"] = {
-        "model": model,
+        "model": getattr(client, "last_model", None) or model,
+        "backend": backend,
         "pass_rate": round(sum(r["passed"] for r in rows) / len(rows), 3),
         "by_type": by_type,
         "latency_p50_s": statistics.median(r["latency_s"] for r in rows),
@@ -109,15 +138,30 @@ def run(k: int, model: str, retrieval_only: bool) -> dict:
 
 def to_markdown(report: dict) -> str:
     k = report["k"]
-    lines = [f"# Evaluation report", "", f"Date: {report['date']} · dataset: {report['dataset_size']} questions · k={k}", "",
-             "## Retrieval (answerable questions)", "", f"| Mode | hit@1 | hit@{k} | MRR |", "|---|---|---|---|"]
+    lines = [
+        "# Evaluation report",
+        "",
+        f"Date: {report['date']} · dataset: {report['dataset_size']} questions · k={k}",
+        "",
+        "## Retrieval (answerable questions)",
+        "",
+        f"| Mode | hit@1 | hit@{k} | MRR |",
+        "|---|---|---|---|",
+    ]
     for mode, m in report["retrieval"].items():
         lines.append(f"| {mode} | {m['hit@1']:.2f} | {m[f'hit@{k}']:.2f} | {m['mrr']:.2f} |")
     gen = report.get("generation")
     if gen:
-        lines += ["", f"## Answers ({gen['model']})", "", f"Overall pass rate: **{gen['pass_rate']:.0%}** · "
-                  f"median latency {gen['latency_p50_s']} s · tokens in/out {gen['input_tokens']}/{gen['output_tokens']}", "",
-                  "| Type | Passed |", "|---|---|"]
+        lines += [
+            "",
+            f"## Answers ({gen['model']})",
+            "",
+            f"Overall pass rate: **{gen['pass_rate']:.0%}** · "
+            f"median latency {gen['latency_p50_s']} s · tokens in/out {gen['input_tokens']}/{gen['output_tokens']}",
+            "",
+            "| Type | Passed |",
+            "|---|---|",
+        ]
         for t, v in gen["by_type"].items():
             lines.append(f"| {t} | {v['passed']}/{v['total']} |")
         failures = [r for r in gen["rows"] if not r["passed"]]
@@ -134,10 +178,17 @@ def main() -> None:
     parser.add_argument("--k", type=int, default=4)
     parser.add_argument("--model", default="claude-haiku-5-5")
     parser.add_argument("--retrieval-only", action="store_true")
+    parser.add_argument("--no-rerank", action="store_true", help="skip the cross-encoder reranker")
+    parser.add_argument(
+        "--backend",
+        choices=["api", "claude-code"],
+        default="api",
+        help="api = Anthropic SDK (production path); claude-code = `claude -p` CLI",
+    )
     parser.add_argument("--min-hit", type=float, default=0.0, help="fail (exit 1) if hybrid hit@k is below this")
     args = parser.parse_args()
 
-    report = run(args.k, args.model, args.retrieval_only)
+    report = run(args.k, args.model, args.retrieval_only, args.backend, None if args.no_rerank else DEFAULT_RERANKER)
     RESULTS.mkdir(exist_ok=True)
     name = "retrieval" if args.retrieval_only else "full"
     (RESULTS / f"{name}.json").write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding="utf-8")

@@ -4,3 +4,5 @@ __pycache__/
 .env
 data/index/
 .models/
+.coverage
+coverage.xml

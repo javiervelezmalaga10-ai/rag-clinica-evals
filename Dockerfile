@@ -5,8 +5,9 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 COPY data/docs ./data/docs
-# Download the embedding model and build the index at build time, so the container starts fast.
-RUN python -m app.index
+# Download the embedding and reranker models and build the index at build time, so the container starts fast.
+RUN python -m app.index \
+ && python -c "from fastembed.rerank.cross_encoder import TextCrossEncoder; from app.retriever import DEFAULT_RERANKER; TextCrossEncoder(DEFAULT_RERANKER)"
 RUN useradd --create-home appuser && chown -R appuser /app
 USER appuser
 EXPOSE 8000

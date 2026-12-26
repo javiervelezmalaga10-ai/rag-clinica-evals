@@ -1,4 +1,5 @@
 """Grounded answer generation with Claude: answers only from retrieved chunks, with citations."""
+
 import os
 import re
 import time
@@ -34,7 +35,8 @@ class Answer:
 
 def format_context(hits: list[Hit]) -> str:
     docs = "\n".join(
-        f'<documento id="{h.chunk.id}">\n{h.chunk.title} — {h.chunk.section}\n{h.chunk.text}\n</documento>' for h in hits
+        f'<documento id="{h.chunk.id}">\n{h.chunk.title} — {h.chunk.section}\n{h.chunk.text}\n</documento>'
+        for h in hits
     )
     return f"<documentos>\n{docs}\n</documentos>"
 

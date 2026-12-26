@@ -10,7 +10,12 @@ jobs:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements-dev.txt
-      - run: pytest -q
+      - name: Lint and format
+        run: ruff check . && ruff format --check .
+      - name: Type check
+        run: mypy app evals
+      - name: Tests with coverage
+        run: pytest --cov=app --cov=evals --cov-report=term-missing
       - name: Retrieval evaluation (offline, fails on regression)
         run: python -m evals.run --retrieval-only --min-hit 0.95
   docker:
@@ -19,3 +24,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: docker build -t rag-clinica-evals .
+      - name: Smoke test the container
+        run: |
+          docker run -d -p 8000:8000 --name api rag-clinica-evals
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && exit 0; sleep 2; done
+          docker logs api; exit 1

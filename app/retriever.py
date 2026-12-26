@@ -1,6 +1,8 @@
-"""Retrieval: dense embeddings (default), BM25, or a hybrid fused with Reciprocal Rank Fusion.
+"""Retrieval: dense embeddings (default), BM25, or a hybrid fused with Reciprocal Rank Fusion,
+optionally followed by a cross-encoder reranker over the top candidates.
 
-Dense is the default because it scored best on evals/dataset.jsonl (see README)."""
+The defaults were chosen with evals/experiments.py (results in the README)."""
+
 from dataclasses import dataclass
 
 import numpy as np
@@ -11,6 +13,10 @@ from .index import Index, embed
 from .text import tokenize
 
 RRF_K = 60
+# Chosen with evals/experiments.py: reranking the top 8 dense candidates gave hit@1 = 1.00 at ~1.7 s on CPU.
+DEFAULT_RERANKER = "BAAI/bge-reranker-v2-m3-int8"
+DEFAULT_CANDIDATES = 8
+MODES = ("dense", "bm25", "hybrid")
 
 
 @dataclass
@@ -20,29 +26,40 @@ class Hit:
 
 
 class Retriever:
-    def __init__(self, index: Index):
+    def __init__(self, index: Index, reranker: str | None = None, candidates: int = DEFAULT_CANDIDATES):
         self.index = index
         self.bm25 = BM25Okapi([tokenize(c.for_embedding()) for c in index.chunks])
+        self.candidates = candidates
+        self.reranker_name = reranker
+        self._reranker = None
+        if reranker:
+            from fastembed.rerank.cross_encoder import TextCrossEncoder
 
-    def _dense_ranking(self, query: str) -> np.ndarray:
-        q = embed([query], self.index.model)[0]
-        return np.argsort(-(self.index.vectors @ q))
+            self._reranker = TextCrossEncoder(model_name=reranker)
 
-    def _bm25_ranking(self, query: str) -> np.ndarray:
-        return np.argsort(-self.bm25.get_scores(tokenize(query)))
+    def _dense_scores(self, query: str) -> np.ndarray:
+        return self.index.vectors @ embed([query], self.index.model)[0]
+
+    def _ranking(self, query: str, mode: str) -> list[tuple[int, float]]:
+        if mode == "dense":
+            scores = self._dense_scores(query)
+            return [(int(i), float(scores[i])) for i in np.argsort(-scores)]
+        if mode == "bm25":
+            scores = self.bm25.get_scores(tokenize(query))
+            return [(int(i), float(scores[i])) for i in np.argsort(-scores)]
+        if mode == "hybrid":
+            fused: dict[int, float] = {}
+            for sub in ("dense", "bm25"):
+                for rank, (i, _) in enumerate(self._ranking(query, sub)):
+                    fused[i] = fused.get(i, 0.0) + 1.0 / (RRF_K + rank + 1)
+            return sorted(fused.items(), key=lambda kv: kv[1], reverse=True)
+        raise ValueError(f"unknown mode {mode!r}, expected one of {MODES}")
 
     def search(self, query: str, k: int = 4, mode: str = "dense") -> list[Hit]:
-        if mode == "dense":
-            order = self._dense_ranking(query)
-            return [Hit(self.index.chunks[i], 1.0 / (RRF_K + r + 1)) for r, i in enumerate(order[:k])]
-        if mode == "bm25":
-            order = self._bm25_ranking(query)
-            return [Hit(self.index.chunks[i], 1.0 / (RRF_K + r + 1)) for r, i in enumerate(order[:k])]
-        if mode != "hybrid":
-            raise ValueError(f"unknown mode {mode!r}")
-        scores: dict[int, float] = {}
-        for ranking in (self._dense_ranking(query), self._bm25_ranking(query)):
-            for rank, i in enumerate(ranking):
-                scores[int(i)] = scores.get(int(i), 0.0) + 1.0 / (RRF_K + rank + 1)
-        best = sorted(scores, key=scores.get, reverse=True)[:k]
-        return [Hit(self.index.chunks[i], scores[i]) for i in best]
+        ranked = self._ranking(query, mode)
+        if self._reranker is None:
+            return [Hit(self.index.chunks[i], s) for i, s in ranked[:k]]
+        pool = [i for i, _ in ranked[: self.candidates]]
+        scores = list(self._reranker.rerank(query, [self.index.chunks[i].for_embedding() for i in pool]))
+        order = sorted(range(len(pool)), key=lambda j: scores[j], reverse=True)[:k]
+        return [Hit(self.index.chunks[pool[j]], float(scores[j])) for j in order]

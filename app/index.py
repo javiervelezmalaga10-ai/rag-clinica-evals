@@ -1,4 +1,5 @@
 """Build and load the vector index (embeddings on disk, no external database)."""
+
 import json
 from pathlib import Path
 
@@ -40,7 +41,9 @@ class Index:
         index_dir.mkdir(parents=True, exist_ok=True)
         np.save(index_dir / "vectors.npy", self.vectors)
         (index_dir / "chunks.json").write_text(
-            json.dumps({"model": self.model, "chunks": [c.to_dict() for c in self.chunks]}, ensure_ascii=False, indent=1),
+            json.dumps(
+                {"model": self.model, "chunks": [c.to_dict() for c in self.chunks]}, ensure_ascii=False, indent=1
+            ),
             encoding="utf-8",
         )
 

@@ -1,7 +1,8 @@
 """Split markdown documents into section-level chunks with stable ids."""
+
+import re
 from dataclasses import asdict, dataclass
 from pathlib import Path
-import re
 
 from .text import slugify
 

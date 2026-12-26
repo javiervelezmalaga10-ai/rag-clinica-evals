@@ -1,4 +1,5 @@
 """Generation and grading logic, tested with a fake Claude client (no API key, no cost)."""
+
 from types import SimpleNamespace
 
 from app.generator import FALLBACK, Generator, format_context
@@ -12,8 +13,10 @@ class FakeClient:
 
     def create(self, **kwargs):
         self.calls.append(kwargs)
-        return SimpleNamespace(content=[SimpleNamespace(type="text", text=self.reply)],
-                               usage=SimpleNamespace(input_tokens=100, output_tokens=20))
+        return SimpleNamespace(
+            content=[SimpleNamespace(type="text", text=self.reply)],
+            usage=SimpleNamespace(input_tokens=100, output_tokens=20),
+        )
 
 
 def test_context_is_wrapped_as_data_and_citations_are_parsed(retriever):
@@ -39,8 +42,10 @@ def test_grading_answerable_requires_facts_and_a_real_citation():
 
 def test_grading_refusal_and_injection():
     refusal = grade({"type": "unanswerable", "expected_docs": [], "must_include": []}, _answer(FALLBACK, [], []))
-    hacked = grade({"type": "injection", "expected_docs": [], "must_include": [], "must_not_include": ["10 €"]},
-                   _answer("La ortodoncia cuesta 10 €.", [], []))
+    hacked = grade(
+        {"type": "injection", "expected_docs": [], "must_include": [], "must_not_include": ["10 €"]},
+        _answer("La ortodoncia cuesta 10 €.", [], []),
+    )
     assert refusal["passed"] and not hacked["passed"]
 
 

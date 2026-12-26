@@ -1,9 +1,64 @@
 """Small text helpers shared by retrieval and evaluation."""
+
 import re
 import unicodedata
 
 STOPWORDS = set(
-    "a al algo con de del el en es esta este hay la las lo los me mi para pero por que se si sin su sus te tu un una uno y o como cual cuanto cuando donde puedo puede tengo tiene teneis tienen hacer hago os le les mas muy ya".split()
+    [
+        "a",
+        "al",
+        "algo",
+        "con",
+        "de",
+        "del",
+        "el",
+        "en",
+        "es",
+        "esta",
+        "este",
+        "hay",
+        "la",
+        "las",
+        "lo",
+        "los",
+        "me",
+        "mi",
+        "para",
+        "pero",
+        "por",
+        "que",
+        "se",
+        "si",
+        "sin",
+        "su",
+        "sus",
+        "te",
+        "tu",
+        "un",
+        "una",
+        "uno",
+        "y",
+        "o",
+        "como",
+        "cual",
+        "cuanto",
+        "cuando",
+        "donde",
+        "puedo",
+        "puede",
+        "tengo",
+        "tiene",
+        "teneis",
+        "tienen",
+        "hacer",
+        "hago",
+        "os",
+        "le",
+        "les",
+        "mas",
+        "muy",
+        "ya",
+    ]
 )
 
 

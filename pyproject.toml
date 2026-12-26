@@ -1,0 +1,27 @@
+[project]
+name = "rag-clinica-evals"
+version = "1.1.0"
+description = "Grounded RAG assistant for a (fictional) dental clinic, with a retrieval and answer evaluation harness"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP", "SIM", "RUF"]
+ignore = ["RUF001", "RUF002", "RUF003"]  # Spanish text uses typographic characters on purpose
+
+[tool.mypy]
+python_version = "3.12"
+ignore_missing_imports = true
+check_untyped_defs = true
+warn_unused_ignores = true
+
+[tool.pytest.ini_options]
+addopts = "-q"
+filterwarnings = ["ignore::DeprecationWarning", "ignore::UserWarning"]
+
+[tool.ruff.lint.per-file-ignores]
+"app/generator.py" = ["E501"]  # the system prompt is prose, kept on readable lines
+"evals/dataset.jsonl" = ["E501"]

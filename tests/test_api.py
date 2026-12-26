@@ -6,8 +6,9 @@ from app.generator import Answer
 
 class StubGenerator:
     def answer(self, question, hits):
-        return Answer(text="Abrimos de 9:00 a 15:00 [x#y].", citations=["x#y"], model="stub",
-                      retrieved=[h.chunk.id for h in hits])
+        return Answer(
+            text="Abrimos de 9:00 a 15:00 [x#y].", citations=["x#y"], model="stub", retrieved=[h.chunk.id for h in hits]
+        )
 
 
 def test_ask_returns_answer_and_sources(retriever):
@@ -19,5 +20,6 @@ def test_ask_returns_answer_and_sources(retriever):
     assert res.status_code == 200
     body = res.json()
     assert body["model"] == "stub" and len(body["sources"]) == 3
+    assert res.headers["x-request-id"] == body["request_id"]
     assert client.post("/ask", json={"question": "a"}).status_code == 422
     app.dependency_overrides.clear()
